@@ -1,3 +1,7 @@
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# My assignment brief: never upload it
+Mailroom Lab.html

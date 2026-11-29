@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from mailroom import check_issue
+from mailroom.checks import check_issue
 
 SUBJECT = "Subject: The Steep Club opens Monday\n"
 PREVIEW = "Preview: Your monthly tea box, chosen by our blenders.\n\n"

@@ -8,7 +8,8 @@ Mailroom is a command-line tool for one newsletter: Kettlebird Tea's Steep Club.
 - Never use a real person's email address. Use @example.com, and @resend.dev for practice sends.
 - Commit and push after every step.
 - Behaviors first. I give the expected answers, you write them as tests, show them failing, then write the code.
-- The checks are now pytest tests in `test_*.py` files: one test per behavior, each named for the behavior it checks. Run them with `uv run pytest`.
+- When something breaks, show me the full error before changing anything.
+- The checks are now pytest tests in `tests/`: one test per behavior, each named for the behavior it checks. Run them with `uv run pytest`.
 - I decide the test cases and their answers. Never change an expected answer to make a test pass. If you think one is wrong, stop and tell me.
 - Mailroom is a package under `src/mailroom`, one module per job. Only the commands module prints.
 - Never read today's date inside the logic. Pass the run date in. Only the command line may read today's date.
