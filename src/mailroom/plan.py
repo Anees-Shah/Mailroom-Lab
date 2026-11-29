@@ -31,10 +31,10 @@ class Plan(BaseModel):
     entries: list[PlanEntry]
 
 
-def fill(text: str, subscriber: Subscriber) -> str:
-    """Every placeholder filled: the subscriber's first name, the company address and the unsubscribe link."""
+def fill(text: str, first_name: str) -> str:
+    """Every placeholder filled: the reader's first name, the company address and the unsubscribe link."""
     values = {
-        "first_name": subscriber.first_name,
+        "first_name": first_name,
         "company_address": COMPANY_ADDRESS,
         "unsubscribe_url": UNSUBSCRIBE_URL,
     }
@@ -51,8 +51,8 @@ def unfilled(text: str) -> list[str]:
 def build_plan(issue_file: str, issue: Issue, subscribers: list[Subscriber], run_date: date) -> Plan:
     entries = [
         PlanEntry(to=subscriber.email,
-                  subject=fill(issue.subject or "", subscriber),
-                  text=fill(issue.body, subscriber))
+                  subject=fill(issue.subject or "", subscriber.first_name),
+                  text=fill(issue.body, subscriber.first_name))
         for subscriber in subscribers
     ]
     return Plan(issue=issue_file, run_date=run_date, entries=entries)

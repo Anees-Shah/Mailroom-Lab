@@ -1,13 +1,17 @@
 """The commands: the only module that reads today's date, and the only module that prints."""
 
 import argparse
+import os
 import sys
 from datetime import date
+
+import httpx
 
 from mailroom.checks import check_issue
 from mailroom.errors import DataFileError
 from mailroom.issue import read_issue
-from mailroom.plan import build_plan, unfilled, write_plan
+from mailroom.plan import build_plan, fill, unfilled, write_plan
+from mailroom.sender import SendRefused, Settings, get_email, send_email
 from mailroom.subscribers import (
     Problem,
     count_by_group,
@@ -120,6 +124,32 @@ def show_send(args: argparse.Namespace) -> int:
     return OK
 
 
+def show_send_one(args: argparse.Namespace) -> int:
+    issue = read_issue(args.issue_file)
+    problems = check_issue(issue)
+    if problems:
+        print(f"{args.issue_file} fails the check, so nothing was sent:")
+        for problem in problems:
+            print(f"  {problem}")
+        return PROBLEMS
+
+    settings = Settings.from_environment(os.environ)  # the only place that reads the environment
+    subject = fill(issue.subject or "", args.first_name)
+    text = fill(issue.body, args.first_name)
+    try:
+        sent = send_email(settings, args.to, subject, text)
+        print(f"Status code: {sent.status_code}")
+        print(f"Id: {sent.id}")
+        print(f"Email status: {get_email(settings, sent.id)}")
+    except SendRefused as refused:
+        print(refused, file=sys.stderr)
+        return STOPPED
+    except httpx.HTTPError as error:
+        print(f"Could not send through {settings.api_url}: {error}", file=sys.stderr)
+        return STOPPED
+    return OK
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="mailroom", description="Mailroom for Kettlebird Tea's Steep Club.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -148,6 +178,12 @@ def main() -> None:
     sending.add_argument("--run-date", type=a_date, help="the run date, YYYY-MM-DD (default: today)")
     sending.add_argument("--out", default=PLAN_FILE, help=f"where to write the plan (default: {PLAN_FILE})")
     sending.set_defaults(handler=show_send)
+
+    one = commands.add_parser("send-one", help="send one issue to one practice address")
+    one.add_argument("issue_file", help="the issue file, for example issues/issue-01.md")
+    one.add_argument("--to", required=True, help="the practice address, for example delivered@resend.dev")
+    one.add_argument("--first-name", default="Friend", help="the name for {{first_name}} (default: Friend)")
+    one.set_defaults(handler=show_send_one)
 
     args = parser.parse_args()
     try:
