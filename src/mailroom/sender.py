@@ -1,4 +1,9 @@
-"""Sending: talk to the practice mail server's REST API. Guards run before any request is made."""
+"""Sending: talk to the practice mail server's REST API.
+
+Guards run before any request is made. Only what can succeed later is retried: no connection,
+a timeout, a 429 or a 5xx, at most 3 tries with growing waits, and never a 4xx. Every POST carries
+an idempotency key, so a retry can never send the same email twice.
+"""
 
 import asyncio
 import time
@@ -8,7 +13,10 @@ from urllib.parse import urlparse
 
 import httpx
 
-from mailroom.plan import PlanEntry
+from mailroom.plan import PlanEntry, idempotency_key
+
+__all__ = ["SendFailed", "SendRefused", "SendResult", "SentEmail", "Settings", "get_email", "idempotency_key",
+           "send_all_at_once", "send_all_one_by_one", "send_email"]
 
 DEFAULT_API_URL = "http://localhost:4000"
 DEFAULT_API_KEY = "re_practice"
@@ -17,6 +25,8 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PRACTICE_RECIPIENT_DOMAINS = ("@example.com", "@resend.dev")
 TIMEOUT_SECONDS = 10.0
 START_SERVER = "npx emulate@0.12.3 start --service resend"
+MAX_TRIES = 3
+FIRST_WAIT_SECONDS = 0.5  # then 1.0: each wait is twice the one before
 
 
 class SendRefused(Exception):
@@ -80,7 +90,7 @@ def check_plan(settings: Settings, entries: list[PlanEntry]) -> None:
         check_recipient(entry.to)
 
 
-# ---- One request, and what its failure means ----------------------------------------------------
+# ---- What a failure means, and whether to try again ---------------------------------------------
 
 def _headers(settings: Settings) -> dict[str, str]:
     return {"Authorization": f"Bearer {settings.api_key}"}
@@ -88,6 +98,23 @@ def _headers(settings: Settings) -> dict[str, str]:
 
 def _body(to: str, subject: str, text: str) -> dict[str, object]:
     return {"from": FROM_ADDRESS, "to": [to], "subject": subject, "text": text}
+
+
+def _key_header(key: str | None) -> dict[str, str]:
+    return {"Idempotency-Key": key} if key else {}
+
+
+def can_succeed_later(error: httpx.HTTPError) -> bool:
+    """No connection, a timeout, a 429 or a 5xx might work on another try. A 4xx never will."""
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        return status == 429 or status >= 500
+    return isinstance(error, (httpx.ConnectError, httpx.TimeoutException))
+
+
+def _wait_before_try(number: int) -> float:
+    """The wait before try `number` (2, 3, ...): 0.5 s, then 1.0 s."""
+    return FIRST_WAIT_SECONDS * 2 ** (number - 2)
 
 
 def _server_message(response: httpx.Response) -> str:
@@ -98,7 +125,8 @@ def _server_message(response: httpx.Response) -> str:
         return response.text.strip()[:200] or "no message"
 
 
-def _failure(settings: Settings, method: str, path: str, error: httpx.HTTPError, not_found: str = "") -> SendFailed:
+def _failure(settings: Settings, method: str, path: str, error: httpx.HTTPError,
+             not_found: str = "", tries: int = 1) -> SendFailed:
     """Each kind of failure gets its own plain message, and no message ever contains the key."""
     if isinstance(error, httpx.HTTPStatusError):
         status = error.response.status_code
@@ -107,6 +135,8 @@ def _failure(settings: Settings, method: str, path: str, error: httpx.HTTPError,
             message = not_found
         elif status == 422:
             message = f"The server refused the email (422): {server_says}"
+        elif status == 409:
+            message = f"The server refused the email (409): {server_says}"
         elif status == 401:
             message = f"The server refused the key (401): {server_says}"
         else:
@@ -119,38 +149,74 @@ def _failure(settings: Settings, method: str, path: str, error: httpx.HTTPError,
     else:
         # httpx's own text can include the request's headers, so only its kind is shown.
         message = f"{method} {settings.api_url}{path} failed: {type(error).__name__}."
+    if tries > 1:
+        message += f" (gave up after {tries} tries)"
     return SendFailed(message.replace(settings.api_key, "***"))
 
 
-def _request(settings: Settings, method: str, path: str, transport: httpx.BaseTransport | None,
-             body: dict[str, object] | None = None, not_found: str = "") -> httpx.Response:
-    """Make one request, once: nothing here is retried."""
-    try:
-        with httpx.Client(base_url=settings.api_url, headers=_headers(settings),
-                          timeout=TIMEOUT_SECONDS, transport=transport) as client:
-            response = client.request(method, path, json=body)
-        response.raise_for_status()
-        return response
-    except httpx.HTTPError as error:
-        raise _failure(settings, method, path, error, not_found) from None
+def _with_retry(settings: Settings, method: str, path: str, attempt: Callable[[], httpx.Response],
+                sleep: Callable[[float], None], not_found: str = "") -> httpx.Response:
+    """Run `attempt` up to MAX_TRIES times, but only again after a failure that can succeed later."""
+    for number in range(1, MAX_TRIES + 1):
+        if number > 1:
+            sleep(_wait_before_try(number))
+        try:
+            response = attempt()
+            response.raise_for_status()
+            return response
+        except httpx.HTTPError as error:
+            if number == MAX_TRIES or not can_succeed_later(error):
+                raise _failure(settings, method, path, error, not_found, number) from None
+    raise AssertionError("unreachable")
+
+
+async def _with_retry_async(settings: Settings, method: str, path: str,
+                            attempt: Callable[[], Awaitable[httpx.Response]],
+                            sleep: Callable[[float], Awaitable[None]]) -> httpx.Response:
+    """The same retry rules as _with_retry, for asyncio."""
+    for number in range(1, MAX_TRIES + 1):
+        if number > 1:
+            await sleep(_wait_before_try(number))
+        try:
+            response = await attempt()
+            response.raise_for_status()
+            return response
+        except httpx.HTTPError as error:
+            if number == MAX_TRIES or not can_succeed_later(error):
+                raise _failure(settings, method, path, error, tries=number) from None
+    raise AssertionError("unreachable")
+
+
+def _client(settings: Settings, transport: httpx.BaseTransport | None) -> httpx.Client:
+    return httpx.Client(base_url=settings.api_url, headers=_headers(settings),
+                        timeout=TIMEOUT_SECONDS, transport=transport)
 
 
 # ---- One email ----------------------------------------------------------------------------------
 
 def send_email(settings: Settings, to: str, subject: str, text: str,
-               transport: httpx.BaseTransport | None = None) -> SentEmail:
+               transport: httpx.BaseTransport | None = None, key: str | None = None,
+               sleep: Callable[[float], None] = time.sleep) -> SentEmail:
     """POST /emails. Both guards run first, so a refused send makes no request at all."""
     check_address(settings.api_url)
     check_recipient(to)
-    response = _request(settings, "POST", "/emails", transport, _body(to, subject, text))
+    with _client(settings, transport) as client:
+        response = _with_retry(settings, "POST", "/emails",
+                               lambda: client.post("/emails", json=_body(to, subject, text),
+                                                   headers=_key_header(key)),
+                               sleep)
     return SentEmail(status_code=response.status_code, id=response.json()["id"])
 
 
-def get_email(settings: Settings, email_id: str, transport: httpx.BaseTransport | None = None) -> str:
+def get_email(settings: Settings, email_id: str, transport: httpx.BaseTransport | None = None,
+              sleep: Callable[[float], None] = time.sleep) -> str:
     """GET /emails/{id}, and give back the email's status."""
     check_address(settings.api_url)
-    data = _request(settings, "GET", f"/emails/{email_id}", transport,
-                    not_found=f"The id {email_id} is unknown: the server has no email with it (404).").json()
+    path = f"/emails/{email_id}"
+    with _client(settings, transport) as client:
+        response = _with_retry(settings, "GET", path, lambda: client.get(path), sleep,
+                               not_found=f"The id {email_id} is unknown: the server has no email with it (404).")
+    data = response.json()
     return str(data.get("status") or data.get("last_event") or "unknown")
 
 
@@ -163,16 +229,17 @@ def send_all_one_by_one(settings: Settings, entries: list[PlanEntry], latency: f
     One client for the whole run, so the connection is opened once and reused."""
     check_plan(settings, entries)
     results: list[SendResult] = []
-    with httpx.Client(base_url=settings.api_url, headers=_headers(settings),
-                      timeout=TIMEOUT_SECONDS, transport=transport) as client:
+    with _client(settings, transport) as client:
         for entry in entries:
             sleep(latency)
+            body = _body(entry.to, entry.subject, entry.text)
+            headers = _key_header(entry.idempotency_key)
             try:
-                response = client.post("/emails", json=_body(entry.to, entry.subject, entry.text))
-                response.raise_for_status()
+                response = _with_retry(settings, "POST", "/emails",
+                                       lambda: client.post("/emails", json=body, headers=headers), sleep)
                 results.append(SendResult(entry.to, response.json()["id"], None))
-            except httpx.HTTPError as error:
-                results.append(SendResult(entry.to, None, str(_failure(settings, "POST", "/emails", error))))
+            except SendFailed as failed:
+                results.append(SendResult(entry.to, None, str(failed)))
     return results
 
 
@@ -186,12 +253,15 @@ async def send_all_at_once(settings: Settings, entries: list[PlanEntry], at_once
     async def send_one(client: httpx.AsyncClient, entry: PlanEntry) -> SendResult:
         async with limit:  # wait here until fewer than `at_once` are running
             await sleep(latency)
+            body = _body(entry.to, entry.subject, entry.text)
+            headers = _key_header(entry.idempotency_key)
             try:
-                response = await client.post("/emails", json=_body(entry.to, entry.subject, entry.text))
-                response.raise_for_status()
+                response = await _with_retry_async(
+                    settings, "POST", "/emails",
+                    lambda: client.post("/emails", json=body, headers=headers), sleep)
                 return SendResult(entry.to, response.json()["id"], None)
-            except httpx.HTTPError as error:
-                return SendResult(entry.to, None, str(_failure(settings, "POST", "/emails", error)))
+            except SendFailed as failed:
+                return SendResult(entry.to, None, str(failed))
 
     async with httpx.AsyncClient(base_url=settings.api_url, headers=_headers(settings),
                                  timeout=TIMEOUT_SECONDS, transport=transport) as client:

@@ -21,6 +21,12 @@ class PlanEntry(BaseModel):
     to: EmailStr
     subject: str
     text: str
+    idempotency_key: str = ""
+
+
+def idempotency_key(issue_file: str, to: str) -> str:
+    """The same issue to the same recipient always gets the same key, so a retry can never send twice."""
+    return f"{Path(issue_file).stem}/{to.lower()}"
 
 
 class Plan(BaseModel):
@@ -52,7 +58,8 @@ def build_plan(issue_file: str, issue: Issue, subscribers: list[Subscriber], run
     entries = [
         PlanEntry(to=subscriber.email,
                   subject=fill(issue.subject or "", subscriber.first_name),
-                  text=fill(issue.body, subscriber.first_name))
+                  text=fill(issue.body, subscriber.first_name),
+                  idempotency_key=idempotency_key(issue_file, subscriber.email))
         for subscriber in subscribers
     ]
     return Plan(issue=issue_file, run_date=run_date, entries=entries)

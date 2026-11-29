@@ -16,6 +16,7 @@ from mailroom.sender import (
     SendRefused,
     Settings,
     get_email,
+    idempotency_key,
     send_all_at_once,
     send_all_one_by_one,
     send_email,
@@ -169,7 +170,7 @@ def show_send_one(args: argparse.Namespace) -> int:
     subject = fill(issue.subject or "", args.first_name)
     text = fill(issue.body, args.first_name)
     try:
-        sent = send_email(settings, args.to, subject, text)
+        sent = send_email(settings, args.to, subject, text, key=idempotency_key(args.issue_file, args.to))
         print(f"Status code: {sent.status_code}")
         print(f"Id: {sent.id}")
         print(f"Email status: {get_email(settings, sent.id)}")
