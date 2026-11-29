@@ -28,6 +28,15 @@ def check_preview(issue: Issue) -> list[str]:
     return []
 
 
+def check_preview_differs(issue: Issue) -> list[str]:
+    """The preview must not repeat the subject: in any capitals, or with more words after it."""
+    if not issue.subject or not issue.preview:
+        return []  # a missing or empty subject or preview is already its own problem
+    if issue.subject.casefold() in issue.preview.casefold():
+        return ["Preview repeats the subject: say something the subject does not"]
+    return []
+
+
 def check_greeting(issue: Issue) -> list[str]:
     if "{{first_name}}" not in issue.body:
         return ["Greeting with {{first_name}} is missing"]
@@ -56,6 +65,7 @@ def check_footer(issue: Issue) -> list[str]:
 def check_issue(issue: Issue) -> list[str]:
     return (check_subject(issue)
             + check_preview(issue)
+            + check_preview_differs(issue)
             + check_greeting(issue)
             + check_links(issue)
             + check_footer(issue))

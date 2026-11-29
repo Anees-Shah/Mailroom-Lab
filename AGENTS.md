@@ -9,6 +9,7 @@ Mailroom is a command-line tool for one newsletter: Kettlebird Tea's Steep Club.
   - One exception, on purpose: `data/new-signups.csv` has `sara.ali@gmail.com`, a made-up address from the course, as a row Mailroom must reject. Never send to it, and never add another address like it.
 - Commit and push after every step.
 - Every change goes on a branch and arrives as a pull request.
+- A pull request shows its evidence.
 - Behaviors first. I give the expected answers, you write them as tests, show them failing, then write the code.
 - When something breaks, show me the full error before changing anything.
 - The checks are now pytest tests in `tests/`: one test per behavior, each named for the behavior it checks. Run them with `uv run pytest`.
