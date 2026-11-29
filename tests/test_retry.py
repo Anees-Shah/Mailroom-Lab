@@ -7,16 +7,16 @@ PRACTICE = Settings(api_url="http://localhost:4000", api_key="re_practice")
 ISSUE = "issues/issue-01.md"
 
 
-def server(*answers):
+def server(*answers: int | type[httpx.TransportError]) -> tuple[httpx.MockTransport, list[httpx.Request]]:
     """A fake server that gives the answers in turn: a status code, or an httpx error to raise."""
-    requests = []
+    requests: list[httpx.Request] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         given = answers[min(len(requests), len(answers)) - 1]
-        if isinstance(given, type) and issubclass(given, Exception):
-            raise given("no luck", request=request)
-        return httpx.Response(given, json={"id": "email-123", "message": f"answered {given}"})
+        if isinstance(given, int):
+            return httpx.Response(given, json={"id": "email-123", "message": f"answered {given}"})
+        raise given("no luck", request=request)
 
     return httpx.MockTransport(answer), requests
 
