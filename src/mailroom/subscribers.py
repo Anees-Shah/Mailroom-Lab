@@ -1,34 +1,54 @@
 """Subscribers and dates: read the subscriber file, count it, and work out send dates."""
 
 import csv
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
 
-def read_subscribers(path: str) -> list[dict[str, str]]:
+@dataclass
+class Subscriber:
+    first_name: str
+    last_name: str
+    email: str
+    group: str
+    joined_on: date
+    consent: str
+
+
+def read_subscribers(path: str) -> list[Subscriber]:
+    """The only place that knows the CSV's column names."""
     text = Path(path).read_text(encoding="utf-8")
-    return list(csv.DictReader(text.splitlines()))
+    subscribers: list[Subscriber] = []
+    for row in csv.DictReader(text.splitlines()):
+        subscribers.append(Subscriber(
+            first_name=row["first_name"],
+            last_name=row["last_name"],
+            email=row["email"],
+            group=row["group"],
+            joined_on=date.fromisoformat(row["joined_on"]),
+            consent=row["consent"],
+        ))
+    return subscribers
 
 
-def count_total(subscribers: list[dict[str, str]]) -> int:
+def count_total(subscribers: list[Subscriber]) -> int:
     return len(subscribers)
 
 
-def count_by_group(subscribers: list[dict[str, str]]) -> dict[str, int]:
+def count_by_group(subscribers: list[Subscriber]) -> dict[str, int]:
     groups: dict[str, int] = {}
     for subscriber in subscribers:
-        group = subscriber["group"]
-        groups[group] = groups.get(group, 0) + 1
+        groups[subscriber.group] = groups.get(subscriber.group, 0) + 1
     return groups
 
 
-def count_joined_since(subscribers: list[dict[str, str]], run_date: date, days: int) -> int:
+def count_joined_since(subscribers: list[Subscriber], run_date: date, days: int) -> int:
     """Count who joined from `days` days before the run date up to the run date, both ends included."""
     first_day = run_date - timedelta(days=days)
     count = 0
     for subscriber in subscribers:
-        joined_on = date.fromisoformat(subscriber["joined_on"])
-        if first_day <= joined_on <= run_date:
+        if first_day <= subscriber.joined_on <= run_date:
             count += 1
     return count
 

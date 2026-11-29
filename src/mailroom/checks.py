@@ -1,6 +1,6 @@
 """The checks: the rules in docs/email-rules.md. Each check returns a list of problems, empty when fine."""
 
-from mailroom.issue import find_line, find_links, last_lines
+from mailroom.issue import Issue
 
 SUBJECT_LIMIT = 50
 PREVIEW_LIMIT = 90
@@ -8,38 +8,34 @@ FOOTER_START = "You're getting this because"
 FOOTER_UNSUBSCRIBE = "Unsubscribe: {{unsubscribe_url}}"
 
 
-def check_subject(issue_text: str) -> list[str]:
-    subject = find_line(issue_text, "Subject:")
-    if subject is None:
+def check_subject(issue: Issue) -> list[str]:
+    if issue.subject is None:
         return ["Subject line is missing"]
-    subject = subject.strip()
-    if subject == "":
+    if issue.subject == "":
         return ["Subject is empty"]
-    if len(subject) > SUBJECT_LIMIT:
-        return [f"Subject is too long: {len(subject)} characters, the limit is {SUBJECT_LIMIT}"]
+    if len(issue.subject) > SUBJECT_LIMIT:
+        return [f"Subject is too long: {len(issue.subject)} characters, the limit is {SUBJECT_LIMIT}"]
     return []
 
 
-def check_preview(issue_text: str) -> list[str]:
-    preview = find_line(issue_text, "Preview:")
-    if preview is None:
+def check_preview(issue: Issue) -> list[str]:
+    if issue.preview is None:
         return ["Preview line is missing"]
-    preview = preview.strip()
-    if preview == "":
+    if issue.preview == "":
         return ["Preview is empty"]
-    if len(preview) > PREVIEW_LIMIT:
-        return [f"Preview is too long: {len(preview)} characters, the limit is {PREVIEW_LIMIT}"]
+    if len(issue.preview) > PREVIEW_LIMIT:
+        return [f"Preview is too long: {len(issue.preview)} characters, the limit is {PREVIEW_LIMIT}"]
     return []
 
 
-def check_greeting(issue_text: str) -> list[str]:
-    if "{{first_name}}" not in issue_text:
+def check_greeting(issue: Issue) -> list[str]:
+    if "{{first_name}}" not in issue.body:
         return ["Greeting with {{first_name}} is missing"]
     return []
 
 
-def check_links(issue_text: str) -> list[str]:
-    links = find_links(issue_text)
+def check_links(issue: Issue) -> list[str]:
+    links = issue.links
     if len(links) == 0:
         return ["Main link is missing: expected one [Button text](https://...)"]
     if len(links) > 1:
@@ -47,8 +43,8 @@ def check_links(issue_text: str) -> list[str]:
     return []
 
 
-def check_footer(issue_text: str) -> list[str]:
-    ending = last_lines(issue_text, 2)
+def check_footer(issue: Issue) -> list[str]:
+    ending = issue.last_lines(2)
     if (len(ending) < 2
             or not ending[0].startswith(FOOTER_START)
             or FOOTER_UNSUBSCRIBE not in ending[1]):
@@ -57,9 +53,9 @@ def check_footer(issue_text: str) -> list[str]:
     return []
 
 
-def check_issue(issue_text: str) -> list[str]:
-    return (check_subject(issue_text)
-            + check_preview(issue_text)
-            + check_greeting(issue_text)
-            + check_links(issue_text)
-            + check_footer(issue_text))
+def check_issue(issue: Issue) -> list[str]:
+    return (check_subject(issue)
+            + check_preview(issue)
+            + check_greeting(issue)
+            + check_links(issue)
+            + check_footer(issue))
