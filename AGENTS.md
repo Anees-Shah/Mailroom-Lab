@@ -12,6 +12,7 @@ Mailroom is a command-line tool for one newsletter: Kettlebird Tea's Steep Club.
 - A pull request shows its evidence.
 - The checks must pass before a merge.
 - Reviewers read REVIEW.md.
+- Undo a bad merge with a revert pull request, then add the test that would have caught it.
 - Behaviors first. I give the expected answers, you write them as tests, show them failing, then write the code.
 - When something breaks, show me the full error before changing anything.
 - The checks are now pytest tests in `tests/`: one test per behavior, each named for the behavior it checks. Run them with `uv run pytest`.

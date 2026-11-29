@@ -45,11 +45,15 @@ def check_greeting(issue: Issue) -> list[str]:
 
 def check_links(issue: Issue) -> list[str]:
     links = issue.links
+    problems: list[str] = []
     if len(links) == 0:
-        return ["Main link is missing: expected one [Button text](https://...)"]
+        problems.append("Main link is missing: expected one [Button text](https://...)")
     if len(links) > 1:
-        return [f"Too many links: found {len(links)}, expected exactly one"]
-    return []
+        problems.append(f"Too many links: found {len(links)}, expected exactly one")
+    insecure = [link for link in links if not link.startswith("https://")]
+    if insecure:
+        problems.append(f"Links must use https://, not http://: {', '.join(insecure)}")
+    return problems
 
 
 def check_footer(issue: Issue) -> list[str]:
