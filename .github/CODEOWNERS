@@ -1,0 +1,18 @@
+# Who must look at a change, by risk.
+#
+# These files decide who gets an email, what it says, and how it is sent. A mistake here can email
+# the wrong people. A change to an issue's wording (issues/) is low risk and has no owner here.
+#
+# Today the owner is the repository's owner. To make a classmate approve these, put their
+# @username here, add them as a collaborator, and turn on "Require review from Code Owners" for main.
+
+# Sending: guards, retries, idempotency keys
+/src/mailroom/sender.py       @Anees-Shah
+
+# What would go out, and to whom
+/src/mailroom/plan.py         @Anees-Shah
+/src/mailroom/subscribers.py  @Anees-Shah
+/src/mailroom/commands.py     @Anees-Shah
+
+# The checks and the review that guard main
+/.github/                     @Anees-Shah
