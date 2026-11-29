@@ -1,0 +1,45 @@
+name: review
+
+# Claude reviews every pull request against REVIEW.md.
+# It needs the Claude GitHub app: run /install-github-app in Claude Code, which adds the secret.
+# Until then this job only says so, and passes. It is not a required check.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    env:
+      CLAUDE_IS_SET_UP: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: Claude is not set up yet
+        if: env.CLAUDE_IS_SET_UP != 'true'
+        run: echo "No Claude secret on this repository. Run /install-github-app in Claude Code to turn on the review."
+
+      - uses: actions/checkout@v4
+        if: env.CLAUDE_IS_SET_UP == 'true'
+        with:
+          fetch-depth: 1
+
+      - uses: anthropics/claude-code-action@v1
+        if: env.CLAUDE_IS_SET_UP == 'true'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            Review this pull request against REVIEW.md in this repository. Read REVIEW.md first.
+            Start with the rules no test can catch. For each problem, name the REVIEW.md rule it breaks
+            and the file and line. If nothing breaks a rule, say so in one line.
+            Post the review as one pull request comment with gh pr comment.
+          claude_args: |
+            --allowedTools "Read,Glob,Grep,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
