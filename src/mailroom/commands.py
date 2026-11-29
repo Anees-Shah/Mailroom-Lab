@@ -11,6 +11,7 @@ from mailroom.subscribers import (
     count_joined_since,
     count_total,
     next_send,
+    read_signups,
     read_subscribers,
 )
 
@@ -50,6 +51,16 @@ def show_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def show_import(args: argparse.Namespace) -> int:
+    for row in read_signups(args.signups_file):
+        name = f"{row.first_name} {row.last_name}"
+        if row.subscriber is not None:
+            print(f"accepted  line {row.line}  {name}")
+        else:
+            print(f"rejected  line {row.line}  {name}: {row.reason}")
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="mailroom", description="Mailroom for Kettlebird Tea's Steep Club.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -66,6 +77,10 @@ def main() -> None:
     check = commands.add_parser("check", help="check an issue against docs/email-rules.md")
     check.add_argument("issue_file", help="the issue file, for example issues/issue-01.md")
     check.set_defaults(handler=show_check)
+
+    signups = commands.add_parser("import", help="check each row of a sign-up file against the Subscriber model")
+    signups.add_argument("signups_file", help="the sign-up file, for example data/new-signups.csv")
+    signups.set_defaults(handler=show_import)
 
     args = parser.parse_args()
     sys.exit(args.handler(args))

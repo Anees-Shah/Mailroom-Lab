@@ -4,32 +4,64 @@ import csv
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, EmailStr, StringConstraints, ValidationError
+
+NotEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class Subscriber(BaseModel):
+    """One subscriber. Every row from a file goes through this model before any code uses it."""
+
+    first_name: NotEmpty
+    last_name: NotEmpty
+    email: EmailStr
+    group: Literal["tea-curious", "gift-buyers", "daily-drinkers"]
+    joined_on: date
+    consent: NotEmpty
 
 
 @dataclass
-class Subscriber:
+class ImportedRow:
+    """One row of a sign-up file: the subscriber if the model accepted it, or the reason it did not."""
+
+    line: int
     first_name: str
     last_name: str
-    email: str
-    group: str
-    joined_on: date
-    consent: str
+    subscriber: Subscriber | None
+    reason: str
+
+
+def _rows(path: str) -> list[dict[str, str]]:
+    text = Path(path).read_text(encoding="utf-8")
+    return list(csv.DictReader(text.splitlines()))
+
+
+def _reason(error: ValidationError) -> str:
+    """Pydantic's own message for each field that failed, joined into one line."""
+    parts = [f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+             for problem in error.errors()]
+    return "; ".join(parts)
 
 
 def read_subscribers(path: str) -> list[Subscriber]:
-    """The only place that knows the CSV's column names."""
-    text = Path(path).read_text(encoding="utf-8")
-    subscribers: list[Subscriber] = []
-    for row in csv.DictReader(text.splitlines()):
-        subscribers.append(Subscriber(
-            first_name=row["first_name"],
-            last_name=row["last_name"],
-            email=row["email"],
-            group=row["group"],
-            joined_on=date.fromisoformat(row["joined_on"]),
-            consent=row["consent"],
-        ))
-    return subscribers
+    return [Subscriber.model_validate(row) for row in _rows(path)]
+
+
+def read_signups(path: str) -> list[ImportedRow]:
+    """Every row of a sign-up file, each one accepted or rejected by the Subscriber model."""
+    results: list[ImportedRow] = []
+    for line, row in enumerate(_rows(path), start=2):  # line 1 is the header
+        first_name = row.get("first_name", "")
+        last_name = row.get("last_name", "")
+        try:
+            subscriber = Subscriber.model_validate(row)
+        except ValidationError as error:
+            results.append(ImportedRow(line, first_name, last_name, None, _reason(error)))
+        else:
+            results.append(ImportedRow(line, first_name, last_name, subscriber, ""))
+    return results
 
 
 def count_total(subscribers: list[Subscriber]) -> int:
