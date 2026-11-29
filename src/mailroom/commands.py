@@ -10,6 +10,7 @@ from pathlib import Path
 
 from mailroom.checks import check_issue
 from mailroom.errors import DataFileError
+from mailroom.guard import guard_reasons, read_hook_call
 from mailroom.issue import read_issue
 from mailroom.plan import build_plan, fill, unfilled, write_plan
 from mailroom.report import build_sent_log, make_report, read_sent_log, write_sent_log
@@ -71,7 +72,7 @@ def print_problems(problems: list[Problem]) -> None:
 
 def show_subscribers(args: argparse.Namespace) -> int:
     run_date = run_date_or_today(args.run_date)
-    result = read_subscribers(SUBSCRIBERS_FILE, run_date)
+    result = read_subscribers(args.subscribers, run_date)
     subscribers = result.subscribers
     print(f"Subscribers: {count_total(subscribers)}")
     for group, count in count_by_group(subscribers).items():
@@ -123,9 +124,9 @@ def show_send(args: argparse.Namespace) -> int:
             print(f"  {problem}")
         return PROBLEMS
 
-    result = read_subscribers(SUBSCRIBERS_FILE, run_date)
+    result = read_subscribers(args.subscribers, run_date)
     if result.problems:
-        print(f"{SUBSCRIBERS_FILE} has problems, so no plan was written.")
+        print(f"{args.subscribers} has problems, so no plan was written.")
         print_problems(result.problems)
         return PROBLEMS
 
@@ -189,9 +190,30 @@ def show_send_one(args: argparse.Namespace) -> int:
     return OK
 
 
+def show_guard(args: argparse.Namespace) -> int:
+    """For a Claude Code hook: exit 2 blocks the tool call, and standard error tells Claude why."""
+    try:
+        call = read_hook_call(sys.stdin.read())
+    except ValueError as broken:
+        print(broken, file=sys.stderr)
+        return STOPPED  # a guard that cannot read the call blocks it
+    reasons = guard_reasons(call)
+    if reasons:
+        print(f"Mailroom guard blocked {call.tool_name}:", file=sys.stderr)
+        for reason in reasons:
+            print(f"  {reason}", file=sys.stderr)
+        return STOPPED
+    return OK
+
+
+def subscribers_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--subscribers", default=SUBSCRIBERS_FILE,
+                        help=f"the subscriber file (default: {SUBSCRIBERS_FILE})")
+
+
 def show_report(args: argparse.Namespace) -> int:
     log = read_sent_log(args.sent)
-    subscribers = read_subscribers(SUBSCRIBERS_FILE, log.run_date).subscribers
+    subscribers = read_subscribers(args.subscribers, log.run_date).subscribers
     report = make_report(log, subscribers)
     print(f"Report for {log.issue}, run date {log.run_date}: {len(log.emails)} emails")
     for group, count in report.per_group.items():
@@ -222,6 +244,7 @@ def main() -> None:
     subscribers = commands.add_parser("subscribers", help="count the subscribers")
     subscribers.add_argument("--since-days", type=int, help="also count who joined in the last N days")
     subscribers.add_argument("--run-date", type=a_date, help="the run date, YYYY-MM-DD (default: today)")
+    subscribers_option(subscribers)
     subscribers.set_defaults(handler=show_subscribers)
 
     send = commands.add_parser("next-send", help="the first Monday of the next month")
@@ -244,6 +267,7 @@ def main() -> None:
     sending.add_argument("--out", default=PLAN_FILE, help=f"where to write the plan (default: {PLAN_FILE})")
     sending.add_argument("--latency", type=float, default=0.0,
                          help="seconds to wait before each request, standing in for the internet (default: 0)")
+    subscribers_option(sending)
     sending.add_argument("--at-once", type=a_limit, default=0,
                          help="send with asyncio, at most N at a time (default: one by one)")
     sending.set_defaults(handler=show_send)
@@ -260,7 +284,11 @@ def main() -> None:
 
     report = commands.add_parser("report", help="how many emails each group got, and any failures")
     report.add_argument("--sent", default=SENT_FILE, help=f"the sent log (default: {SENT_FILE})")
+    subscribers_option(report)
     report.set_defaults(handler=show_report)
+
+    guarding = commands.add_parser("guard", help="for a Claude Code hook: check a tool call's recipients")
+    guarding.set_defaults(handler=show_guard)
 
     args = parser.parse_args()
     try:
