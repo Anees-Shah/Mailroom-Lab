@@ -17,6 +17,7 @@ Mailroom is a command-line tool for one newsletter: Kettlebird Tea's Steep Club.
 - Data from outside goes through the model before any code uses it.
 - The model checks the shape. Our own rules check the meaning.
 - Report every problem with its row. No traceback for a user's mistake.
+- JSON read from a file is outside data: it goes through a model too.
 - Never read today's date inside the logic. Pass the run date in. Only the command line may read today's date.
 
 ## How I learn

@@ -3,5 +3,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
+# What a send would do or did: made by Mailroom, never committed
+outbox/
+
 # My assignment brief: never upload it
 Mailroom Lab.html

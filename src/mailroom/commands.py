@@ -7,6 +7,7 @@ from datetime import date
 from mailroom.checks import check_issue
 from mailroom.errors import DataFileError
 from mailroom.issue import read_issue
+from mailroom.plan import build_plan, unfilled, write_plan
 from mailroom.subscribers import (
     Problem,
     count_by_group,
@@ -18,6 +19,7 @@ from mailroom.subscribers import (
 )
 
 SUBSCRIBERS_FILE = "data/subscribers.csv"
+PLAN_FILE = "outbox/plan.json"
 
 # Exit codes: 0 all good, 1 problems in the data (all reported), 2 stopped before reading anything.
 OK, PROBLEMS, STOPPED = 0, 1, 2
@@ -87,6 +89,37 @@ def show_import(args: argparse.Namespace) -> int:
     return PROBLEMS if rejected else OK
 
 
+def show_send(args: argparse.Namespace) -> int:
+    if not args.dry_run:
+        print("Sending is not built yet. Use --dry-run to write the plan.", file=sys.stderr)
+        return STOPPED
+    run_date = run_date_or_today(args.run_date)
+
+    issue = read_issue(args.issue_file)
+    problems = check_issue(issue)
+    if problems:
+        print(f"{args.issue_file} fails the check, so no plan was written:")
+        for problem in problems:
+            print(f"  {problem}")
+        return PROBLEMS
+
+    result = read_subscribers(SUBSCRIBERS_FILE, run_date)
+    if result.problems:
+        print(f"{SUBSCRIBERS_FILE} has problems, so no plan was written.")
+        print_problems(result.problems)
+        return PROBLEMS
+
+    plan = build_plan(args.issue_file, issue, result.subscribers, run_date)
+    left = sorted({name for entry in plan.entries for name in unfilled(entry.subject + entry.text)})
+    if left:
+        print(f"Placeholders with no value, so no plan was written: {', '.join(left)}")
+        return PROBLEMS
+
+    write_plan(plan, args.out)
+    print(f"Wrote {args.out}: {len(plan.entries)} emails for the run date {run_date}.")
+    return OK
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="mailroom", description="Mailroom for Kettlebird Tea's Steep Club.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -108,6 +141,13 @@ def main() -> None:
     signups.add_argument("signups_file", help="the sign-up file, for example data/new-signups.csv")
     signups.add_argument("--run-date", type=a_date, help="the run date, YYYY-MM-DD (default: today)")
     signups.set_defaults(handler=show_import)
+
+    sending = commands.add_parser("send", help="send an issue to every subscriber (for now: --dry-run only)")
+    sending.add_argument("issue_file", help="the issue file, for example issues/issue-01.md")
+    sending.add_argument("--dry-run", action="store_true", help="write the plan as JSON instead of sending")
+    sending.add_argument("--run-date", type=a_date, help="the run date, YYYY-MM-DD (default: today)")
+    sending.add_argument("--out", default=PLAN_FILE, help=f"where to write the plan (default: {PLAN_FILE})")
+    sending.set_defaults(handler=show_send)
 
     args = parser.parse_args()
     try:
