@@ -6,11 +6,13 @@ import os
 import sys
 import time
 from datetime import date
+from pathlib import Path
 
 from mailroom.checks import check_issue
 from mailroom.errors import DataFileError
 from mailroom.issue import read_issue
 from mailroom.plan import build_plan, fill, unfilled, write_plan
+from mailroom.report import build_sent_log, make_report, read_sent_log, write_sent_log
 from mailroom.sender import (
     SendFailed,
     SendRefused,
@@ -33,6 +35,7 @@ from mailroom.subscribers import (
 
 SUBSCRIBERS_FILE = "data/subscribers.csv"
 PLAN_FILE = "outbox/plan.json"
+SENT_FILE = "outbox/sent.json"
 
 # Exit codes: 0 all good, 1 problems in the data (all reported), 2 stopped before reading anything.
 OK, PROBLEMS, STOPPED = 0, 1, 2
@@ -149,11 +152,14 @@ def show_send(args: argparse.Namespace) -> int:
         print(refused, file=sys.stderr)
         return STOPPED
     took = time.perf_counter() - started
+    sent_file = str(Path(args.out).with_name("sent.json"))
+    write_sent_log(build_sent_log(plan, results), sent_file)
 
     failed = [result for result in results if result.error]
     print(f"Sent {len(results) - len(failed)} of {len(results)} {how} in {took:.1f} seconds.")
     for result in failed:
         print(f"  not sent to {result.to}: {result.error}")
+    print(f"Wrote {sent_file}. See it with: uv run mailroom report --sent {sent_file}")
     return PROBLEMS if failed else OK
 
 
@@ -181,6 +187,22 @@ def show_send_one(args: argparse.Namespace) -> int:
         print(failed, file=sys.stderr)
         return STOPPED
     return OK
+
+
+def show_report(args: argparse.Namespace) -> int:
+    log = read_sent_log(args.sent)
+    subscribers = read_subscribers(SUBSCRIBERS_FILE, log.run_date).subscribers
+    report = make_report(log, subscribers)
+    print(f"Report for {log.issue}, run date {log.run_date}: {len(log.emails)} emails")
+    for group, count in report.per_group.items():
+        print(f"  {group}: {count}")
+    if not report.failures:
+        print("No failures.")
+        return OK
+    print(f"{len(report.failures)} failure(s):")
+    for email in report.failures:
+        print(f"  {email.to}: {email.error}")
+    return PROBLEMS
 
 
 def show_email_status(args: argparse.Namespace) -> int:
@@ -235,6 +257,10 @@ def main() -> None:
     status = commands.add_parser("email-status", help="ask the practice server for one email's status")
     status.add_argument("email_id", help="the id that send-one printed")
     status.set_defaults(handler=show_email_status)
+
+    report = commands.add_parser("report", help="how many emails each group got, and any failures")
+    report.add_argument("--sent", default=SENT_FILE, help=f"the sent log (default: {SENT_FILE})")
+    report.set_defaults(handler=show_report)
 
     args = parser.parse_args()
     try:
