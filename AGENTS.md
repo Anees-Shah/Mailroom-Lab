@@ -15,6 +15,7 @@ Mailroom is a command-line tool for one newsletter: Kettlebird Tea's Steep Club.
 - Mailroom is a package under `src/mailroom`, one module per job. Only the commands module prints.
 - Pass Subscriber and Issue objects around, never raw rows or raw text.
 - Data from outside goes through the model before any code uses it.
+- The model checks the shape. Our own rules check the meaning.
 - Never read today's date inside the logic. Pass the run date in. Only the command line may read today's date.
 
 ## How I learn

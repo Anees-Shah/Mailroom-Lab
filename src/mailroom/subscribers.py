@@ -64,6 +64,32 @@ def read_signups(path: str) -> list[ImportedRow]:
     return results
 
 
+# Our own rules check the meaning, after the model has checked the shape.
+SUBSCRIBER_DOMAIN = "@example.com"
+
+
+def our_rules(subscriber: Subscriber, run_date: date) -> list[str]:
+    """What is wrong with a well-shaped subscriber for us. Empty when the subscriber is fine."""
+    problems: list[str] = []
+    if not subscriber.email.lower().endswith(SUBSCRIBER_DOMAIN):
+        problems.append(f"email: {subscriber.email} is not at {SUBSCRIBER_DOMAIN}")
+    if subscriber.joined_on > run_date:
+        problems.append(f"joined_on: {subscriber.joined_on} is after the run date {run_date}")
+    return problems
+
+
+def import_signups(path: str, run_date: date) -> list[ImportedRow]:
+    """Every row of a sign-up file, through the model first, then through our own rules."""
+    results: list[ImportedRow] = []
+    for row in read_signups(path):
+        if row.subscriber is not None:
+            problems = our_rules(row.subscriber, run_date)
+            if problems:
+                row = ImportedRow(row.line, row.first_name, row.last_name, None, "; ".join(problems))
+        results.append(row)
+    return results
+
+
 def count_total(subscribers: list[Subscriber]) -> int:
     return len(subscribers)
 

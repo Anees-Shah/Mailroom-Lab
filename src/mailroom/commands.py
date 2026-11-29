@@ -10,8 +10,8 @@ from mailroom.subscribers import (
     count_by_group,
     count_joined_since,
     count_total,
+    import_signups,
     next_send,
-    read_signups,
     read_subscribers,
 )
 
@@ -52,7 +52,7 @@ def show_check(args: argparse.Namespace) -> int:
 
 
 def show_import(args: argparse.Namespace) -> int:
-    for row in read_signups(args.signups_file):
+    for row in import_signups(args.signups_file, run_date_or_today(args.run_date)):
         name = f"{row.first_name} {row.last_name}"
         if row.subscriber is not None:
             print(f"accepted  line {row.line}  {name}")
@@ -80,6 +80,7 @@ def main() -> None:
 
     signups = commands.add_parser("import", help="check each row of a sign-up file against the Subscriber model")
     signups.add_argument("signups_file", help="the sign-up file, for example data/new-signups.csv")
+    signups.add_argument("--run-date", help="the run date, YYYY-MM-DD (default: today)")
     signups.set_defaults(handler=show_import)
 
     args = parser.parse_args()
