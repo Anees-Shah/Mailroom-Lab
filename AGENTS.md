@@ -22,6 +22,7 @@ Mailroom is a command-line tool for one newsletter: Kettlebird Tea's Steep Club.
 - Handle each status on purpose. Never retry a 4xx.
 - Send with a limit on how many at once.
 - Retry only what can succeed later, and every send has an idempotency key.
+- Mailroom sends with httpx, not the resend SDK. Why: httpx gives us the status code, which our retry rules need; it already does asyncio for sending at once; and it cannot fall back to the real service, while the SDK defaults to https://api.resend.com and never retries.
 - Never read today's date inside the logic. Pass the run date in. Only the command line may read today's date.
 
 ## How I learn
