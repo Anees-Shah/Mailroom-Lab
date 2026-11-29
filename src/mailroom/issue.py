@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+from mailroom.errors import DataFileError
+
 # A main link is written as [Button text](http://...) or [Button text](https://...).
 LINK = re.compile(r"\[[^\]]+\]\((https?://[^)\s]+)\)")
 
@@ -35,7 +37,10 @@ class Issue:
 
 
 def read_issue(path: str) -> Issue:
-    return Issue(Path(path).read_text(encoding="utf-8"))
+    file = Path(path)
+    if not file.is_file():
+        raise DataFileError(f"There is no file at {path}.")
+    return Issue(file.read_text(encoding="utf-8"))
 
 
 def _text_after(text: str, label: str) -> str | None:

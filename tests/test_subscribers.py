@@ -3,21 +3,22 @@ from datetime import date
 from mailroom.subscribers import Subscriber, read_subscribers, count_total, count_by_group, count_joined_since, next_send
 
 SUBSCRIBERS_FILE = "data/subscribers.csv"
+RUN_DATE = date(2026, 11, 20)
 
 
 def test_counts_24_subscribers_in_total():
-    subscribers = read_subscribers(SUBSCRIBERS_FILE)
+    subscribers = read_subscribers(SUBSCRIBERS_FILE, RUN_DATE).subscribers
     assert count_total(subscribers) == 24
 
 
 def test_counts_8_subscribers_in_each_of_the_three_groups():
-    subscribers = read_subscribers(SUBSCRIBERS_FILE)
+    subscribers = read_subscribers(SUBSCRIBERS_FILE, RUN_DATE).subscribers
     groups = count_by_group(subscribers)
     assert groups == {"tea-curious": 8, "gift-buyers": 8, "daily-drinkers": 8}
 
 
 def test_counts_7_who_joined_in_the_last_30_days():
-    subscribers = read_subscribers(SUBSCRIBERS_FILE)
+    subscribers = read_subscribers(SUBSCRIBERS_FILE, RUN_DATE).subscribers
     assert count_joined_since(subscribers, date(2026, 11, 20), 30) == 7
 
 

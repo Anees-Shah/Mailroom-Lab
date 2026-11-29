@@ -5,8 +5,10 @@ import sys
 from datetime import date
 
 from mailroom.checks import check_issue
+from mailroom.errors import DataFileError
 from mailroom.issue import read_issue
 from mailroom.subscribers import (
+    Problem,
     count_by_group,
     count_joined_since,
     count_total,
@@ -17,6 +19,9 @@ from mailroom.subscribers import (
 
 SUBSCRIBERS_FILE = "data/subscribers.csv"
 
+# Exit codes: 0 all good, 1 problems in the data (all reported), 2 stopped before reading anything.
+OK, PROBLEMS, STOPPED = 0, 1, 2
+
 
 def run_date_or_today(text: str | None) -> date:
     if text is None:
@@ -24,16 +29,35 @@ def run_date_or_today(text: str | None) -> date:
     return date.fromisoformat(text)
 
 
+def a_date(text: str) -> str:
+    """Let argparse turn a bad --run-date into one plain sentence and exit 2."""
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a date like 2026-11-20") from None
+    return text
+
+
+def print_problems(problems: list[Problem]) -> None:
+    print(f"{len(problems)} problem(s):")
+    for problem in problems:
+        print(f"  {problem}")
+
+
 def show_subscribers(args: argparse.Namespace) -> int:
-    subscribers = read_subscribers(SUBSCRIBERS_FILE)
+    run_date = run_date_or_today(args.run_date)
+    result = read_subscribers(SUBSCRIBERS_FILE, run_date)
+    subscribers = result.subscribers
     print(f"Subscribers: {count_total(subscribers)}")
     for group, count in count_by_group(subscribers).items():
         print(f"  {group}: {count}")
     if args.since_days is not None:
-        run_date = run_date_or_today(args.run_date)
         joined = count_joined_since(subscribers, run_date, args.since_days)
         print(f"Joined in the last {args.since_days} days, up to {run_date}: {joined}")
-    return 0
+    if result.problems:
+        print_problems(result.problems)
+        return PROBLEMS
+    return OK
 
 
 def show_next_send(args: argparse.Namespace) -> int:
@@ -46,19 +70,21 @@ def show_check(args: argparse.Namespace) -> int:
     if problems:
         for problem in problems:
             print(problem)
-        return 1
+        return PROBLEMS
     print("OK")
-    return 0
+    return OK
 
 
 def show_import(args: argparse.Namespace) -> int:
+    rejected = 0
     for row in import_signups(args.signups_file, run_date_or_today(args.run_date)):
         name = f"{row.first_name} {row.last_name}"
         if row.subscriber is not None:
             print(f"accepted  line {row.line}  {name}")
         else:
+            rejected += 1
             print(f"rejected  line {row.line}  {name}: {row.reason}")
-    return 0
+    return PROBLEMS if rejected else OK
 
 
 def main() -> None:
@@ -67,11 +93,11 @@ def main() -> None:
 
     subscribers = commands.add_parser("subscribers", help="count the subscribers")
     subscribers.add_argument("--since-days", type=int, help="also count who joined in the last N days")
-    subscribers.add_argument("--run-date", help="the run date, YYYY-MM-DD (default: today)")
+    subscribers.add_argument("--run-date", type=a_date, help="the run date, YYYY-MM-DD (default: today)")
     subscribers.set_defaults(handler=show_subscribers)
 
     send = commands.add_parser("next-send", help="the first Monday of the next month")
-    send.add_argument("--run-date", help="the run date, YYYY-MM-DD (default: today)")
+    send.add_argument("--run-date", type=a_date, help="the run date, YYYY-MM-DD (default: today)")
     send.set_defaults(handler=show_next_send)
 
     check = commands.add_parser("check", help="check an issue against docs/email-rules.md")
@@ -80,8 +106,13 @@ def main() -> None:
 
     signups = commands.add_parser("import", help="check each row of a sign-up file against the Subscriber model")
     signups.add_argument("signups_file", help="the sign-up file, for example data/new-signups.csv")
-    signups.add_argument("--run-date", help="the run date, YYYY-MM-DD (default: today)")
+    signups.add_argument("--run-date", type=a_date, help="the run date, YYYY-MM-DD (default: today)")
     signups.set_defaults(handler=show_import)
 
     args = parser.parse_args()
-    sys.exit(args.handler(args))
+    try:
+        code = args.handler(args)
+    except DataFileError as error:
+        print(error, file=sys.stderr)
+        code = STOPPED
+    sys.exit(code)
