@@ -5,13 +5,11 @@ import os
 import sys
 from datetime import date
 
-import httpx
-
 from mailroom.checks import check_issue
 from mailroom.errors import DataFileError
 from mailroom.issue import read_issue
 from mailroom.plan import build_plan, fill, unfilled, write_plan
-from mailroom.sender import SendRefused, Settings, get_email, send_email
+from mailroom.sender import SendFailed, SendRefused, Settings, get_email, send_email
 from mailroom.subscribers import (
     Problem,
     count_by_group,
@@ -144,8 +142,8 @@ def show_send_one(args: argparse.Namespace) -> int:
     except SendRefused as refused:
         print(refused, file=sys.stderr)
         return STOPPED
-    except httpx.HTTPError as error:
-        print(f"Could not send through {settings.api_url}: {error}", file=sys.stderr)
+    except SendFailed as failed:
+        print(failed, file=sys.stderr)
         return STOPPED
     return OK
 

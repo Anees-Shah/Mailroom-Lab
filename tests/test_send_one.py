@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from mailroom.sender import SendRefused, Settings, get_email, send_email
+from mailroom.sender import SendFailed, SendRefused, Settings, get_email, send_email
 
 
 def fake_server(requests):
@@ -61,3 +61,17 @@ def test_a_recipient_not_at_example_com_or_resend_dev_is_refused_before_any_requ
 def test_getting_the_email_back_gives_its_status():
     requests = []
     assert get_email(PRACTICE, "email-123", transport=fake_server(requests)) == "delivered"
+
+
+def test_spaces_around_the_key_in_the_environment_are_trimmed():
+    settings = Settings.from_environment({"RESEND_API_KEY": "  re_test  "})
+    assert settings.api_key == "re_test"
+
+
+def test_a_failed_request_never_shows_the_key():
+    def broken(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"cannot send {request.headers['Authorization']}", request=request)
+    secret = Settings(api_url="http://localhost:4000", api_key="re_secret_value")
+    with pytest.raises(SendFailed) as failed:
+        send_email(secret, "delivered@resend.dev", "Hello", "Hi", transport=httpx.MockTransport(broken))
+    assert "re_secret_value" not in str(failed.value)

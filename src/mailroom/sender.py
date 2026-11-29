@@ -18,6 +18,10 @@ class SendRefused(Exception):
     """A guard said no, before any request was made."""
 
 
+class SendFailed(Exception):
+    """A request was tried and did not work. Its message never contains the key."""
+
+
 @dataclass(frozen=True)
 class Settings:
     """Where to send and with which key. Both come from the environment, never from the code."""
@@ -28,8 +32,8 @@ class Settings:
     @classmethod
     def from_environment(cls, environment: Mapping[str, str]) -> "Settings":
         return cls(
-            api_url=environment.get("RESEND_API_URL") or DEFAULT_API_URL,
-            api_key=environment.get("RESEND_API_KEY") or DEFAULT_API_KEY,
+            api_url=(environment.get("RESEND_API_URL") or "").strip() or DEFAULT_API_URL,
+            api_key=(environment.get("RESEND_API_KEY") or "").strip() or DEFAULT_API_KEY,
         )
 
 
@@ -62,23 +66,34 @@ def _client(settings: Settings, transport: httpx.BaseTransport | None) -> httpx.
     )
 
 
+def _request(settings: Settings, method: str, path: str, transport: httpx.BaseTransport | None,
+             body: dict[str, object] | None = None) -> httpx.Response:
+    """Make one request. Any failure becomes a SendFailed whose message never contains the key."""
+    try:
+        with _client(settings, transport) as client:
+            response = client.request(method, path, json=body)
+        response.raise_for_status()
+        return response
+    except httpx.HTTPStatusError as error:
+        message = f"{settings.api_url} answered {error.response.status_code} to {method} {path}."
+    except httpx.HTTPError as error:
+        # httpx's own text can include the request's headers, so only its kind is shown.
+        message = f"{method} {settings.api_url}{path} failed: {type(error).__name__}."
+    raise SendFailed(message.replace(settings.api_key, "***")) from None
+
+
 def send_email(settings: Settings, to: str, subject: str, text: str,
                transport: httpx.BaseTransport | None = None) -> SentEmail:
     """POST /emails. Both guards run first, so a refused send makes no request at all."""
     check_address(settings.api_url)
     check_recipient(to)
-    body = {"from": FROM_ADDRESS, "to": [to], "subject": subject, "text": text}
-    with _client(settings, transport) as client:
-        response = client.post("/emails", json=body)
-    response.raise_for_status()
+    body: dict[str, object] = {"from": FROM_ADDRESS, "to": [to], "subject": subject, "text": text}
+    response = _request(settings, "POST", "/emails", transport, body)
     return SentEmail(status_code=response.status_code, id=response.json()["id"])
 
 
 def get_email(settings: Settings, email_id: str, transport: httpx.BaseTransport | None = None) -> str:
     """GET /emails/{id}, and give back the email's status."""
     check_address(settings.api_url)
-    with _client(settings, transport) as client:
-        response = client.get(f"/emails/{email_id}")
-    response.raise_for_status()
-    data = response.json()
-    return str(data.get("last_event") or data.get("status") or "unknown")
+    data = _request(settings, "GET", f"/emails/{email_id}", transport).json()
+    return str(data.get("status") or data.get("last_event") or "unknown")
