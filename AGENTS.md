@@ -20,6 +20,7 @@ Mailroom is a command-line tool for one newsletter: Kettlebird Tea's Steep Club.
 - JSON read from a file is outside data: it goes through a model too.
 - The key and the address come from the environment. Sending works only against localhost.
 - Handle each status on purpose. Never retry a 4xx.
+- Send with a limit on how many at once.
 - Never read today's date inside the logic. Pass the run date in. Only the command line may read today's date.
 
 ## How I learn

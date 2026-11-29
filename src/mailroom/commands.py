@@ -1,15 +1,25 @@
 """The commands: the only module that reads today's date, and the only module that prints."""
 
 import argparse
+import asyncio
 import os
 import sys
+import time
 from datetime import date
 
 from mailroom.checks import check_issue
 from mailroom.errors import DataFileError
 from mailroom.issue import read_issue
 from mailroom.plan import build_plan, fill, unfilled, write_plan
-from mailroom.sender import SendFailed, SendRefused, Settings, get_email, send_email
+from mailroom.sender import (
+    SendFailed,
+    SendRefused,
+    Settings,
+    get_email,
+    send_all_at_once,
+    send_all_one_by_one,
+    send_email,
+)
 from mailroom.subscribers import (
     Problem,
     count_by_group,
@@ -40,6 +50,13 @@ def a_date(text: str) -> str:
     except ValueError:
         raise argparse.ArgumentTypeError(f"{text!r} is not a date like 2026-11-20") from None
     return text
+
+
+def a_limit(text: str) -> int:
+    """--at-once must be a whole number of 1 or more."""
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of 1 or more")
+    return int(text)
 
 
 def print_problems(problems: list[Problem]) -> None:
@@ -92,9 +109,6 @@ def show_import(args: argparse.Namespace) -> int:
 
 
 def show_send(args: argparse.Namespace) -> int:
-    if not args.dry_run:
-        print("Sending is not built yet. Use --dry-run to write the plan.", file=sys.stderr)
-        return STOPPED
     run_date = run_date_or_today(args.run_date)
 
     issue = read_issue(args.issue_file)
@@ -119,7 +133,27 @@ def show_send(args: argparse.Namespace) -> int:
 
     write_plan(plan, args.out)
     print(f"Wrote {args.out}: {len(plan.entries)} emails for the run date {run_date}.")
-    return OK
+    if args.dry_run:
+        return OK
+
+    settings = Settings.from_environment(os.environ)
+    how = f"{args.at_once} at a time" if args.at_once else "one by one"
+    started = time.perf_counter()
+    try:
+        if args.at_once:
+            results = asyncio.run(send_all_at_once(settings, plan.entries, args.at_once, args.latency))
+        else:
+            results = send_all_one_by_one(settings, plan.entries, args.latency)
+    except SendRefused as refused:
+        print(refused, file=sys.stderr)
+        return STOPPED
+    took = time.perf_counter() - started
+
+    failed = [result for result in results if result.error]
+    print(f"Sent {len(results) - len(failed)} of {len(results)} {how} in {took:.1f} seconds.")
+    for result in failed:
+        print(f"  not sent to {result.to}: {result.error}")
+    return PROBLEMS if failed else OK
 
 
 def show_send_one(args: argparse.Namespace) -> int:
@@ -185,6 +219,10 @@ def main() -> None:
     sending.add_argument("--dry-run", action="store_true", help="write the plan as JSON instead of sending")
     sending.add_argument("--run-date", type=a_date, help="the run date, YYYY-MM-DD (default: today)")
     sending.add_argument("--out", default=PLAN_FILE, help=f"where to write the plan (default: {PLAN_FILE})")
+    sending.add_argument("--latency", type=float, default=0.0,
+                         help="seconds to wait before each request, standing in for the internet (default: 0)")
+    sending.add_argument("--at-once", type=a_limit, default=0,
+                         help="send with asyncio, at most N at a time (default: one by one)")
     sending.set_defaults(handler=show_send)
 
     one = commands.add_parser("send-one", help="send one issue to one practice address")
