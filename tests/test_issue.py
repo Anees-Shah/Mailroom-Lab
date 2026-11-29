@@ -30,10 +30,11 @@ def test_a_body_without_first_name_is_one_problem():
     assert len(check_issue(Issue(issue))) == 1
 
 
-def test_two_links_is_one_problem_even_when_one_starts_with_http():
+def test_two_links_one_of_them_http_is_two_problems_too_many_links_and_not_https():
+    # Was 1 problem until v1.0.1. Decided in step 24: an http:// link is a problem of its own.
     second_link = "[Read our blog](http://kettlebird.example/blog)\n\n"
     issue = SUBJECT + PREVIEW + GREETING + BODY + LINK + second_link + SIGN_OFF + FOOTER
-    assert len(check_issue(Issue(issue))) == 1
+    assert len(check_issue(Issue(issue))) == 2
 
 
 def test_no_footer_and_no_greeting_is_two_problems():
