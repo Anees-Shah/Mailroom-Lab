@@ -148,6 +148,16 @@ def show_send_one(args: argparse.Namespace) -> int:
     return OK
 
 
+def show_email_status(args: argparse.Namespace) -> int:
+    settings = Settings.from_environment(os.environ)
+    try:
+        print(f"Email status: {get_email(settings, args.email_id)}")
+    except (SendRefused, SendFailed) as failed:
+        print(failed, file=sys.stderr)
+        return STOPPED
+    return OK
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="mailroom", description="Mailroom for Kettlebird Tea's Steep Club.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -182,6 +192,10 @@ def main() -> None:
     one.add_argument("--to", required=True, help="the practice address, for example delivered@resend.dev")
     one.add_argument("--first-name", default="Friend", help="the name for {{first_name}} (default: Friend)")
     one.set_defaults(handler=show_send_one)
+
+    status = commands.add_parser("email-status", help="ask the practice server for one email's status")
+    status.add_argument("email_id", help="the id that send-one printed")
+    status.set_defaults(handler=show_email_status)
 
     args = parser.parse_args()
     try:

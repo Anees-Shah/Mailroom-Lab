@@ -66,16 +66,42 @@ def _client(settings: Settings, transport: httpx.BaseTransport | None) -> httpx.
     )
 
 
+START_SERVER = "npx emulate@0.12.3 start --service resend"
+
+
+def _server_message(response: httpx.Response) -> str:
+    """The `message` field of the server's error body: {"statusCode", "name", "message"}."""
+    try:
+        return str(response.json()["message"])
+    except (ValueError, KeyError, TypeError):
+        return response.text.strip()[:200] or "no message"
+
+
 def _request(settings: Settings, method: str, path: str, transport: httpx.BaseTransport | None,
-             body: dict[str, object] | None = None) -> httpx.Response:
-    """Make one request. Any failure becomes a SendFailed whose message never contains the key."""
+             body: dict[str, object] | None = None, not_found: str = "") -> httpx.Response:
+    """Make one request, once: nothing here is retried. Each failure gets its own plain message,
+    and no message ever contains the key."""
     try:
         with _client(settings, transport) as client:
             response = client.request(method, path, json=body)
         response.raise_for_status()
         return response
     except httpx.HTTPStatusError as error:
-        message = f"{settings.api_url} answered {error.response.status_code} to {method} {path}."
+        status = error.response.status_code
+        server_says = _server_message(error.response)
+        if status == 404 and not_found:
+            message = not_found
+        elif status == 422:
+            message = f"The server refused the email (422): {server_says}"
+        elif status == 401:
+            message = f"The server refused the key (401): {server_says}"
+        else:
+            message = f"{settings.api_url} answered {status} to {method} {path}: {server_says}"
+    except httpx.ConnectError:
+        message = (f"The practice server is not running at {settings.api_url}. "
+                   f"Start it in a second terminal with: {START_SERVER}")
+    except httpx.TimeoutException:
+        message = f"{settings.api_url} did not answer within {TIMEOUT_SECONDS:g} seconds."
     except httpx.HTTPError as error:
         # httpx's own text can include the request's headers, so only its kind is shown.
         message = f"{method} {settings.api_url}{path} failed: {type(error).__name__}."
@@ -95,5 +121,6 @@ def send_email(settings: Settings, to: str, subject: str, text: str,
 def get_email(settings: Settings, email_id: str, transport: httpx.BaseTransport | None = None) -> str:
     """GET /emails/{id}, and give back the email's status."""
     check_address(settings.api_url)
-    data = _request(settings, "GET", f"/emails/{email_id}", transport).json()
+    data = _request(settings, "GET", f"/emails/{email_id}", transport,
+                    not_found=f"The id {email_id} is unknown: the server has no email with it (404).").json()
     return str(data.get("status") or data.get("last_event") or "unknown")
